@@ -64,8 +64,14 @@
   .leg .ind .nm { color:var(--txt); margin-right:6px; }
   .leg button { pointer-events:auto; border:1px solid var(--borda); width:24px; height:20px; display:inline-flex; align-items:center; justify-content:center; margin-top:2px; background:#fff; }
   .leg.recolhida .ind { display:none; }
-  #overlay { position:absolute; inset:0; pointer-events:none; z-index:4; overflow:hidden; }
-  .nota { position:absolute; color:#2962ff; font-size:14px; line-height:1.15; white-space:pre; transform:translateY(-2px); }
+  #camada { position:absolute; left:0; top:0; pointer-events:none; z-index:4; }
+  #barraDes { position:absolute; z-index:8; display:none; align-items:center; gap:4px; background:#fff; border:1px solid var(--borda); border-radius:6px; box-shadow:0 4px 16px #0002; padding:4px 6px; }
+  #barraDes button { width:28px; height:28px; display:flex; align-items:center; justify-content:center; }
+  #barraDes button:hover { background:var(--hover); }
+  #barraDes .cor-b { width:16px; height:16px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #0003; padding:0; }
+  #pPreco.sobre-desenho, #pPreco.sobre-desenho * { cursor:move !important; }
+  #pPreco.sobre-ponta, #pPreco.sobre-ponta * { cursor:pointer !important; }
+  #pPreco.desenhando, #pPreco.desenhando * { cursor:crosshair !important; }
   #aviso { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:15px; z-index:6; pointer-events:none; text-align:center; padding:30px; background:#fffc; }
   #modo { position:absolute; bottom:10px; left:50%; transform:translateX(-50%); z-index:7; background:#131722e6; color:#fff; padding:5px 14px; border-radius:14px; display:none; font-size:12px; }
 
@@ -163,7 +169,7 @@
 
 <!-- ===== gráficos ===== -->
 <div id="centro">
-  <div class="pane" id="pPreco"><div class="leg" id="legP"></div><div id="overlay"></div><div id="aviso">Carregando…</div><div id="modo"></div></div>
+  <div class="pane" id="pPreco"><div class="leg" id="legP"></div><canvas id="camada"></canvas><div id="barraDes"></div><div id="aviso">Carregando…</div><div id="modo"></div></div>
   <div class="pane sub" id="pEst"><div class="leg" id="legEst"></div></div>
   <div class="pane sub" id="pIFR"><div class="leg" id="legIFR"></div></div>
   <div class="pane sub" id="pMACD"><div class="leg" id="legMACD"></div></div>
@@ -384,125 +390,367 @@ function legenda(t) {
 }
 
 // ---------- desenhos ----------
+// Os desenhos são feitos numa camada própria (canvas) sobre o gráfico de preço.
+// Assim dá para selecionar, arrastar, mover as pontas e excluir, como no TradingView.
 const chaveDes = () => 'des:' + est.ticker;
-let desenhos = [], refazer = [], objsDesenho = [];
+let desenhos = [], hist = [], refazer = [];
+let selecionado = null;            // desenho selecionado
+let arrasto = null;                // { d, alvo: 'p1'|'p2'|'todo', inicio, orig }
+let criando = null;                // desenho em criação (tendência, fibo, régua)
+let medida = null;                 // resultado temporário da régua
+let mouse = null;                  // posição do mouse sobre o gráfico
 const FIBO = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+const COR_FIBO = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
+const COR_DES = '#2962ff';
+const camada = $('#camada'), ctx = camada.getContext('2d'), paneP = $('#pPreco');
+
 function idxDoTempo(t) { // último candle com tempo <= t
   const cs = dados.candles; let lo = 0, hi = cs.length - 1, r = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (cs[m].time <= t) { r = m; lo = m + 1; } else hi = m - 1; }
   return r;
 }
-function limparObjs() {
-  for (const o of objsDesenho) { try { if (o.tipo === 'serie') gP.removeSeries(o.ref); else sPrin.removePriceLine(o.ref); } catch {} }
-  objsDesenho = [];
-}
-function renderDesenhos() {
-  limparObjs();
-  renderNotas();
-  if (!dados || est.ocultar || !sPrin) return;
-  const cs = dados.candles, iu = cs.length - 1;
-  for (const d of desenhos) {
-    if (d.tipo === 'horizontal') {
-      objsDesenho.push({ tipo: 'linha', ref: sPrin.createPriceLine({ price: d.p, color: '#2962ff', lineWidth: 1, lineStyle: 0, axisLabelVisible: true }) });
-    } else if (d.tipo === 'fibo') {
-      const cores = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
-      FIBO.forEach((f, k) => {
-        const p = d.p2 + (d.p1 - d.p2) * f;
-        objsDesenho.push({ tipo: 'linha', ref: sPrin.createPriceLine({ price: p, color: cores[k], lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: String(f).replace('.', ',') }) });
-      });
-    } else if (d.tipo === 'tendencia' || d.tipo === 'raio') {
-      const i1 = idxDoTempo(d.t1); if (i1 < 0) continue;
-      let pts;
-      if (d.tipo === 'raio') pts = [{ time: cs[i1].time, value: d.p1 }, { time: cs[iu].time, value: d.p1 }];
-      else {
-        const i2 = idxDoTempo(d.t2); if (i2 < 0 || i2 === i1) continue;
-        const [a, b] = i1 < i2 ? [[i1, d.p1], [i2, d.p2]] : [[i2, d.p2], [i1, d.p1]];
-        pts = [{ time: cs[a[0]].time, value: a[1] }, { time: cs[b[0]].time, value: b[1] }];
-      }
-      if (pts[0].time === pts[1].time) continue;
-      const s = linha(gP, '#2962ff', 2, { autoscaleInfoProvider: () => null });
-      s.setData(pts); objsDesenho.push({ tipo: 'serie', ref: s });
-    }
-  }
-}
-// textos e medições ficam numa camada HTML sobre o gráfico
-function renderNotas() {
-  const ov = $('#overlay'); ov.innerHTML = '';
-  if (!dados || est.ocultar) return;
-  for (const d of desenhos) {
-    if (d.tipo !== 'texto') continue;
-    const el = document.createElement('div'); el.className = 'nota'; el.textContent = d.txt; el._d = d; ov.appendChild(el);
-  }
-  posicionarNotas();
-}
-function posicionarNotas() {
-  if (!dados || !sPrin) return;
-  for (const el of $('#overlay').children) {
-    const d = el._d; const i = idxDoTempo(d.t);
-    const x = i < 0 ? null : gP.timeScale().logicalToCoordinate(i), y = sPrin.priceToCoordinate(d.p);
-    if (x == null || y == null) { el.style.display = 'none'; continue; }
-    el.style.display = ''; el.style.left = x + 'px'; el.style.top = y + 'px';
-  }
-}
-(function loop() { posicionarNotas(); requestAnimationFrame(loop); })();
-
-function carregarDesenhos() { desenhos = ls.get(chaveDes(), []); refazer = []; renderDesenhos(); }
-function salvarDesenhos() { ls.set(chaveDes(), desenhos); renderDesenhos(); }
-
-const MSG = { tendencia: 'Clique no 1º ponto da linha de tendência', horizontal: 'Clique no preço da linha horizontal', raio: 'Clique no ponto de início do raio', fibo: 'Clique no 1º extremo (topo ou fundo)', texto: 'Clique onde quer escrever', regua: 'Clique no ponto inicial da medição' };
-function setFerramenta(t) {
-  ferramenta = t || 'cursor'; pontoPendente = null;
-  document.querySelectorAll('#esq [data-tool]').forEach(b => b.classList.toggle('ativo', b.dataset.tool === ferramenta));
-  $('#modo').style.display = ferramenta !== 'cursor' ? 'block' : 'none'; $('#modo').textContent = (MSG[ferramenta] || '') + '  ·  Esc cancela';
-}
-function cliqueGrafico(x, y) {
-  if (ferramenta === 'cursor' || !dados) return;
-  let preco = sPrin.coordinateToPrice(y);
-  const lg = gP.timeScale().coordinateToLogical(x);
-  if (preco == null || lg == null) return;
-  const i = Math.max(0, Math.min(dados.candles.length - 1, Math.round(lg)));
-  const c = dados.candles[i], t = c.time;
-  if (est.ima && est.tipo !== 'linha' && est.tipo !== 'area') {
-    let melhor = null; for (const vv of [c.high, c.low, c.close, c.open]) { const yy = sPrin.priceToCoordinate(vv); if (yy != null && Math.abs(yy - y) < 14 && (!melhor || Math.abs(yy - y) < melhor.d)) melhor = { v: vv, d: Math.abs(yy - y) }; }
+// ponto do desenho -> pixel
+function px(t, o = 0) { if (!dados) return null; const i = idxDoTempo(t); return i < 0 ? null : gP.timeScale().logicalToCoordinate(i + (o || 0)); }
+function py(p) { return sPrin ? sPrin.priceToCoordinate(p) : null; }
+// pixel -> ponto do desenho (encaixa na barra mais próxima; permite pontos à frente do último candle)
+function ponto(x, y, ima = est.ima) {
+  const cs = dados.candles, n = cs.length;
+  let lg = gP.timeScale().coordinateToLogical(x); if (lg == null) return null;
+  let i = Math.round(lg); i = Math.max(0, i);
+  let preco = sPrin.coordinateToPrice(y); if (preco == null) return null;
+  if (i <= n - 1 && ima && est.tipo !== 'linha' && est.tipo !== 'area') {
+    const c = cs[i]; let melhor = null;
+    for (const v of [c.high, c.low, c.close, c.open]) { const yy = py(v); if (yy != null && Math.abs(yy - y) < 14 && (!melhor || Math.abs(yy - y) < melhor.d)) melhor = { v, d: Math.abs(yy - y) }; }
     if (melhor) preco = melhor.v;
   }
-  const p = +preco.toFixed(casas(preco));
-  if (ferramenta === 'horizontal') { addDesenho({ tipo: 'horizontal', p }); return setFerramenta(); }
-  if (ferramenta === 'raio') { addDesenho({ tipo: 'raio', t1: t, p1: p }); return setFerramenta(); }
-  if (ferramenta === 'texto') {
-    const txt = prompt('Texto da anotação (use \\n para quebrar linha):', '');
-    if (txt) addDesenho({ tipo: 'texto', t, p, txt: txt.replace(/\\n/g, '\n') });
-    return setFerramenta();
-  }
-  if (!pontoPendente) { pontoPendente = { t, p, i }; $('#modo').textContent = 'Agora clique no 2º ponto  ·  Esc cancela'; return; }
-  if (ferramenta === 'tendencia') addDesenho({ tipo: 'tendencia', t1: pontoPendente.t, p1: pontoPendente.p, t2: t, p2: p });
-  if (ferramenta === 'fibo') addDesenho({ tipo: 'fibo', p1: pontoPendente.p, p2: p });
-  if (ferramenta === 'regua') {
-    const dv = p - pontoPendente.p, pct = dv / pontoPendente.p * 100, barras = Math.abs(i - pontoPendente.i);
-    alert(`Variação: ${sinal(dv)}${fmtP(dv)} (${sinal(pct)}${fmt(pct)}%)\nDe ${fmtP(pontoPendente.p)} para ${fmtP(p)}\n${barras} barras`);
-  }
-  setFerramenta();
+  const t = cs[Math.min(i, n - 1)].time, o = Math.max(0, i - (n - 1));
+  return { t, o, p: +preco.toFixed(casas(preco) + 2), i };
 }
-function addDesenho(d) { desenhos.push(d); refazer = []; if (est.ocultar) { est.ocultar = false; salvar(); $('#btnOcultar').classList.remove('ativo'); } salvarDesenhos(); }
-let inicioClique = null;
-$('#pPreco').addEventListener('pointerdown', e => { inicioClique = { x: e.clientX, y: e.clientY }; });
-$('#pPreco').addEventListener('pointerup', e => {
-  if (!inicioClique || Math.hypot(e.clientX - inicioClique.x, e.clientY - inicioClique.y) > 5) return;
-  const r = $('#pPreco').getBoundingClientRect(); cliqueGrafico(e.clientX - r.left, e.clientY - r.top);
+const larguraPane = () => gP.timeScale().width();
+
+// ---------- desenho na tela ----------
+function ajustarCamada() {
+  const r = paneP.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width), h = Math.round(r.height);
+  if (camada.width !== w * dpr || camada.height !== h * dpr) { camada.width = w * dpr; camada.height = h * dpr; camada.style.width = w + 'px'; camada.style.height = h + 'px'; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h };
+}
+function rotuloEixo(y, texto, cor) {
+  const x = larguraPane() + 1, h = 18;
+  ctx.fillStyle = cor; ctx.fillRect(x, y - h / 2, camada.clientWidth - x, h);
+  ctx.fillStyle = '#fff'; ctx.font = '12px -apple-system, Roboto, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillText(texto, x + 6, y + 0.5);
+}
+function alca(x, y) { ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = COR_DES; ctx.stroke(); }
+function geo(d) { // coordenadas em pixels de um desenho
+  const g = { x1: px(d.t1 ?? d.t, d.o1 ?? d.o), y1: py(d.p1 ?? d.p) };
+  if (d.t2 != null) { g.x2 = px(d.t2, d.o2); g.y2 = py(d.p2); }
+  return g;
+}
+function desenharUm(d, W) {
+  const sel = d === selecionado || d === criando;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, camada.clientHeight); ctx.clip();
+  ctx.strokeStyle = d.cor || COR_DES; ctx.lineWidth = sel ? 2.5 : 2; ctx.setLineDash([]);
+  const g = geo(d);
+  if (d.tipo === 'horizontal') {
+    if (g.y1 == null) return ctx.restore();
+    ctx.lineWidth = sel ? 2 : 1.5; ctx.beginPath(); ctx.moveTo(0, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
+    ctx.restore(); rotuloEixo(g.y1, fmtP(d.p), d.cor || COR_DES);
+    if (sel) alca(W / 2, g.y1);
+    return;
+  }
+  if (d.tipo === 'raio') {
+    if (g.x1 == null || g.y1 == null) return ctx.restore();
+    ctx.lineWidth = sel ? 2 : 1.5; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
+    ctx.restore(); rotuloEixo(g.y1, fmtP(d.p1), d.cor || COR_DES);
+    if (sel) alca(g.x1, g.y1);
+    return;
+  }
+  if (d.tipo === 'tendencia') {
+    if ([g.x1, g.y1, g.x2, g.y2].some(v => v == null)) return ctx.restore();
+    ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); ctx.restore();
+    if (sel) { alca(g.x1, g.y1); alca(g.x2, g.y2); }
+    return;
+  }
+  if (d.tipo === 'fibo') {
+    if ([g.x1, g.y1, g.x2, g.y2].some(v => v == null)) return ctx.restore();
+    const xa = Math.min(g.x1, g.x2), xb = Math.max(g.x1, g.x2);
+    ctx.font = '11px -apple-system, Roboto, sans-serif'; ctx.textBaseline = 'bottom';
+    FIBO.forEach((f, k) => {
+      const p = d.p2 + (d.p1 - d.p2) * f, y = py(p); if (y == null) return;
+      if (k > 0) { const yp = py(d.p2 + (d.p1 - d.p2) * FIBO[k - 1]); ctx.fillStyle = COR_FIBO[k] + '14'; ctx.fillRect(xa, Math.min(y, yp), xb - xa, Math.abs(y - yp)); }
+      ctx.strokeStyle = COR_FIBO[k]; ctx.lineWidth = sel ? 1.5 : 1; ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
+      ctx.fillStyle = COR_FIBO[k]; ctx.fillText(`${String(f).replace('.', ',')} (${fmtP(p)})`, xa + 4, y - 2);
+    });
+    ctx.strokeStyle = '#787b86'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
+    ctx.restore();
+    if (sel) { alca(g.x1, g.y1); alca(g.x2, g.y2); }
+    return;
+  }
+  if (d.tipo === 'texto') {
+    if (g.x1 == null || g.y1 == null) return ctx.restore();
+    ctx.font = '14px -apple-system, Roboto, sans-serif'; ctx.textBaseline = 'top'; ctx.fillStyle = d.cor || COR_DES;
+    const linhas = String(d.txt).split('\n'); let w = 0;
+    linhas.forEach((l, k) => { ctx.fillText(l, g.x1, g.y1 + k * 16); w = Math.max(w, ctx.measureText(l).width); });
+    d._caixa = { x: g.x1, y: g.y1, w, h: linhas.length * 16 };
+    if (sel) { ctx.strokeStyle = COR_DES; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeRect(g.x1 - 3, g.y1 - 3, w + 6, linhas.length * 16 + 6); }
+    ctx.restore();
+    return;
+  }
+  ctx.restore();
+}
+function desenharMedida(m, W) {
+  const a = { x: px(m.a.t, m.a.o), y: py(m.a.p) }, b = { x: px(m.b.t, m.b.o), y: py(m.b.p) };
+  if ([a.x, a.y, b.x, b.y].some(v => v == null)) return;
+  const dv = m.b.p - m.a.p, pct = dv / m.a.p * 100, barras = Math.abs(m.b.i - m.a.i), sobe = dv >= 0;
+  const cor = sobe ? '#2962ff' : '#f23645';
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, camada.clientHeight); ctx.clip();
+  ctx.fillStyle = cor + '22'; ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  ctx.strokeStyle = cor; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo((a.x + b.x) / 2, a.y); ctx.lineTo((a.x + b.x) / 2, b.y); ctx.moveTo(a.x, (a.y + b.y) / 2); ctx.lineTo(b.x, (a.y + b.y) / 2); ctx.stroke();
+  const txt = [`${sinal(dv)}${fmtP(dv)} (${sinal(pct)}${fmt(pct)}%)`, `${barras} barras`];
+  ctx.font = '12px -apple-system, Roboto, sans-serif'; const w = Math.max(...txt.map(t => ctx.measureText(t).width)) + 16;
+  const bx = (a.x + b.x) / 2 - w / 2, by = sobe ? Math.min(a.y, b.y) - 44 : Math.max(a.y, b.y) + 6;
+  ctx.fillStyle = cor; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx, by, w, 38, 4) : ctx.rect(bx, by, w, 38); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'top'; ctx.textAlign = 'center';
+  txt.forEach((t, k) => ctx.fillText(t, bx + w / 2, by + 5 + k * 15));
+  ctx.restore();
+}
+function redesenhar() {
+  const { w, h } = ajustarCamada(); ctx.clearRect(0, 0, w, h);
+  if (!dados || !sPrin) return;
+  const W = larguraPane();
+  if (!est.ocultar) for (const d of desenhos) desenharUm(d, W);
+  if (criando) desenharUm(criando, W);
+  if (medida) desenharMedida(medida, W);
+  posicionarBarra();
+}
+(function loop() { try { redesenhar(); } catch (e) {} requestAnimationFrame(loop); })();
+
+// ---------- seleção (teste de clique) ----------
+function distSeg(px_, py_, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+  let t = L ? ((px_ - x1) * dx + (py_ - y1) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px_ - (x1 + t * dx), py_ - (y1 + t * dy));
+}
+function acertar(x, y) { // devolve { d, alvo } do desenho sob o mouse
+  if (!dados || est.ocultar) return null;
+  const W = larguraPane(); if (x > W) return null;
+  const T = 7;
+  const lista = selecionado ? [selecionado, ...desenhos.filter(d => d !== selecionado).reverse()] : [...desenhos].reverse();
+  for (const d of lista) {
+    const g = geo(d);
+    if (d === selecionado && (d.tipo === 'tendencia' || d.tipo === 'fibo')) {
+      if (g.x1 != null && Math.hypot(x - g.x1, y - g.y1) <= 8) return { d, alvo: 'p1' };
+      if (g.x2 != null && Math.hypot(x - g.x2, y - g.y2) <= 8) return { d, alvo: 'p2' };
+    }
+    if (d.tipo === 'horizontal' && g.y1 != null && Math.abs(y - g.y1) <= T) return { d, alvo: 'todo' };
+    if (d.tipo === 'raio' && g.y1 != null && g.x1 != null && x >= g.x1 - T && Math.abs(y - g.y1) <= T) return { d, alvo: Math.hypot(x - g.x1, y - g.y1) <= 8 ? 'p1' : 'todo' };
+    if (d.tipo === 'tendencia' && ![g.x1, g.y1, g.x2, g.y2].some(v => v == null) && distSeg(x, y, g.x1, g.y1, g.x2, g.y2) <= T) return { d, alvo: 'todo' };
+    if (d.tipo === 'fibo' && ![g.x1, g.y1, g.x2, g.y2].some(v => v == null)) {
+      const xa = Math.min(g.x1, g.x2) - T, xb = Math.max(g.x1, g.x2) + T;
+      if (x >= xa && x <= xb && FIBO.some(f => { const yy = py(d.p2 + (d.p1 - d.p2) * f); return yy != null && Math.abs(y - yy) <= T; })) return { d, alvo: 'todo' };
+    }
+    if (d.tipo === 'texto' && d._caixa) { const c = d._caixa; if (x >= c.x - 4 && x <= c.x + c.w + 4 && y >= c.y - 4 && y <= c.y + c.h + 4) return { d, alvo: 'todo' }; }
+  }
+  return null;
+}
+
+// ---------- barrinha do desenho selecionado (excluir, cor, editar texto) ----------
+const barra = $('#barraDes');
+const CORES = ['#2962ff', '#f23645', '#089981', '#ff9800', '#9c27b0', '#131722'];
+function pintarBarra() {
+  if (!selecionado) { barra.style.display = 'none'; return; }
+  const d = selecionado;
+  barra.innerHTML = (d.tipo === 'fibo' ? '' : CORES.map(c => `<button class="cor-b" data-cor="${c}" style="background:${c}" title="Cor"></button>`).join('<span style="width:2px"></span>')) +
+    (d.tipo === 'texto' ? '<button data-acao="editar" title="Editar texto"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 15l1-4 8-8 3 3-8 8z"/></svg></button>' : '') +
+    '<button data-acao="excluir" title="Excluir (Delete)"><svg width="18" height="18" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 6h14M9 6V4h4v2M6 6l1 13h8l1-13M9.5 9.5v6M12.5 9.5v6"/></svg></button>';
+  barra.style.display = 'flex';
+}
+function posicionarBarra() {
+  if (!selecionado || barra.style.display === 'none') return;
+  const g = geo(selecionado);
+  let x = g.x1 ?? 100, y = g.y1 ?? 100;
+  if (selecionado.tipo === 'horizontal') x = larguraPane() / 2;
+  if (g.x2 != null) { x = (g.x1 + g.x2) / 2; y = Math.min(g.y1, g.y2); }
+  const bw = barra.offsetWidth || 160;
+  barra.style.left = Math.max(4, Math.min(larguraPane() - bw - 4, x - bw / 2)) + 'px';
+  barra.style.top = Math.max(4, y - 48) + 'px';
+}
+barra.addEventListener('pointerdown', e => e.stopPropagation());
+barra.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !selecionado) return;
+  if (b.dataset.cor) { guardarHist(); selecionado.cor = b.dataset.cor; salvarDesenhos(); }
+  if (b.dataset.acao === 'excluir') excluirSelecionado();
+  if (b.dataset.acao === 'editar') editarTexto(selecionado);
 });
-document.querySelectorAll('#esq [data-tool]').forEach(b => b.onclick = () => setFerramenta(b.dataset.tool === ferramenta ? 'cursor' : b.dataset.tool));
+function selecionar(d) { selecionado = d; pintarBarra(); }
+function excluirSelecionado() {
+  if (!selecionado) return;
+  guardarHist(); desenhos = desenhos.filter(d => d !== selecionado); selecionar(null); salvarDesenhos();
+}
+function editarTexto(d) {
+  const t = prompt('Texto da anotação (use \\n para quebrar linha):', String(d.txt).replace(/\n/g, '\\n'));
+  if (t == null) return;
+  guardarHist(); if (t.trim()) d.txt = t.replace(/\\n/g, '\n'); else { desenhos = desenhos.filter(x => x !== d); selecionar(null); }
+  salvarDesenhos();
+}
+
+// ---------- histórico (desfazer / refazer) ----------
+const limpo = arr => JSON.stringify(arr, (k, v) => k.startsWith('_') ? undefined : v);
+function guardarHist() { hist.push(limpo(desenhos)); if (hist.length > 100) hist.shift(); refazer = []; }
+function desfazer() { if (!hist.length) return; refazer.push(limpo(desenhos)); desenhos = JSON.parse(hist.pop()); selecionar(null); salvarDesenhos(); }
+function refazerUm() { if (!refazer.length) return; hist.push(limpo(desenhos)); desenhos = JSON.parse(refazer.pop()); selecionar(null); salvarDesenhos(); }
+function carregarDesenhos() {
+  desenhos = ls.get(chaveDes(), []); hist = []; refazer = []; selecionar(null); criando = null; medida = null;
+  // desenhos da versão anterior: Fibonacci sem pontas no tempo ganha uma largura padrão
+  if (dados) for (const d of desenhos) if (d.tipo === 'fibo' && d.t1 == null) { const n = dados.candles.length; d.t1 = dados.candles[Math.max(0, n - 60)].time; d.t2 = dados.candles[n - 1].time; }
+}
+function salvarDesenhos() { ls.set(chaveDes(), JSON.parse(limpo(desenhos))); }
+function renderDesenhos() { /* a camada se redesenha sozinha a cada quadro */ }
+function limparObjs() {}
+function addDesenho(d) {
+  guardarHist(); desenhos.push(d);
+  if (est.ocultar) { est.ocultar = false; salvar(); $('#btnOcultar').classList.remove('ativo'); }
+  salvarDesenhos(); selecionar(d);
+}
+
+// ---------- ferramentas ----------
+const MSG = { tendencia: 'Clique no ponto inicial e arraste até o ponto final', horizontal: 'Clique no preço da linha horizontal', raio: 'Clique no ponto de início do raio', fibo: 'Clique num extremo e arraste até o outro (topo/fundo)', texto: 'Clique onde quer escrever', regua: 'Clique e arraste para medir' };
+function setFerramenta(t) {
+  ferramenta = t || 'cursor'; criando = null;
+  document.querySelectorAll('#esq [data-tool]').forEach(b => b.classList.toggle('ativo', b.dataset.tool === ferramenta));
+  $('#modo').style.display = ferramenta !== 'cursor' ? 'block' : 'none'; $('#modo').textContent = (MSG[ferramenta] || '') + '  ·  Esc cancela';
+  paneP.classList.toggle('desenhando', ferramenta !== 'cursor');
+}
+
+// ---------- mouse/toque sobre o gráfico ----------
+const pos = e => { const r = paneP.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+function bloquear(e) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
+let segurando = false; // impede o gráfico de rolar enquanto mexemos num desenho
+
+paneP.addEventListener('pointerdown', e => {
+  if (!dados || e.button > 0 || e.target.closest('#barraDes')) return;
+  const { x, y } = pos(e);
+  if (x > larguraPane()) return; // clique na escala de preço: deixa o gráfico tratar
+  medida = null;
+  // 1) criando com uma ferramenta
+  if (ferramenta !== 'cursor') {
+    bloquear(e); segurando = true;
+    const pt = ponto(x, y); if (!pt) return;
+    if (criando) { // segundo clique (modo clique-clique)
+      finalizarCriacao(pt); return;
+    }
+    if (ferramenta === 'horizontal') { addDesenho({ tipo: 'horizontal', p: pt.p }); setFerramenta(); return; }
+    if (ferramenta === 'raio') { addDesenho({ tipo: 'raio', t1: pt.t, o1: pt.o, p1: pt.p }); setFerramenta(); return; }
+    if (ferramenta === 'texto') {
+      setTimeout(() => {
+        const txt = prompt('Texto da anotação (use \\n para quebrar linha):', '');
+        if (txt) addDesenho({ tipo: 'texto', t: pt.t, o: pt.o, p: pt.p, txt: txt.replace(/\\n/g, '\n') });
+        setFerramenta();
+      }, 0);
+      return;
+    }
+    if (ferramenta === 'regua') { criando = { tipo: 'regua', a: pt, b: pt }; medida = { a: pt, b: pt }; criando.inicio = { x, y }; return; }
+    criando = { tipo: ferramenta, t1: pt.t, o1: pt.o, p1: pt.p, t2: pt.t, o2: pt.o, p2: pt.p, inicio: { x, y } };
+    $('#modo').textContent = 'Arraste até o ponto final e solte (ou clique no ponto final)  ·  Esc cancela';
+    return;
+  }
+  // 2) cursor: selecionar / arrastar desenho
+  const h = acertar(x, y);
+  if (h) {
+    bloquear(e); segurando = true;
+    selecionar(h.d);
+    arrasto = { d: h.d, alvo: h.alvo, inicio: ponto(x, y, false), x0: x, y0: y, orig: JSON.parse(limpo([h.d]))[0], mexeu: false };
+    paneP.setPointerCapture?.(e.pointerId);
+  } else if (selecionado) selecionar(null);
+}, true);
+
+// o gráfico usa mousedown/touchstart: bloqueia também quando estamos mexendo num desenho
+['mousedown', 'touchstart'].forEach(ev => paneP.addEventListener(ev, e => { if (segurando) bloquear(e); }, { capture: true, passive: false }));
+
+window.addEventListener('pointermove', e => {
+  if (!dados) return;
+  const { x, y } = pos(e);
+  mouse = { x, y };
+  if (criando) {
+    const pt = ponto(x, y); if (!pt) return;
+    if (criando.tipo === 'regua') { criando.b = pt; medida = { a: criando.a, b: pt }; }
+    else { criando.t2 = pt.t; criando.o2 = pt.o; criando.p2 = pt.p; }
+    return;
+  }
+  if (arrasto) {
+    if (!arrasto.mexeu && Math.hypot(x - arrasto.x0, y - arrasto.y0) < 3) return;
+    if (!arrasto.mexeu) { guardarHist(); arrasto.mexeu = true; }
+    const d = arrasto.d, o = arrasto.orig;
+    if (arrasto.alvo === 'p1' || arrasto.alvo === 'p2') {
+      const pt = ponto(x, y); if (!pt) return; const k = arrasto.alvo === 'p1' ? '1' : '2';
+      d['t' + k] = pt.t; d['o' + k] = pt.o; d['p' + k] = pt.p;
+    } else { // mover o desenho inteiro: desloca barras e preço
+      const pt = ponto(x, y, false), ini = arrasto.inicio; if (!pt || !ini) return;
+      const db = (pt.i) - (ini.i), dp = pt.p - ini.p;
+      const mover = (tk, ok, pk) => {
+        if (o[pk] != null) d[pk] = +(o[pk] + dp).toFixed(casas(o[pk]) + 2);
+        if (o[tk] != null) { const i0 = idxDoTempo(o[tk]) + (o[ok] || 0) + db, n = dados.candles.length; const i = Math.max(0, i0); d[tk] = dados.candles[Math.min(i, n - 1)].time; d[ok] = Math.max(0, i - (n - 1)); }
+      };
+      if (d.tipo === 'horizontal') mover(null, null, 'p');
+      else if (d.tipo === 'texto') mover('t', 'o', 'p');
+      else { mover('t1', 'o1', 'p1'); mover('t2', 'o2', 'p2'); }
+    }
+    return;
+  }
+  // cursor de "mão" ao passar sobre um desenho
+  if (ferramenta === 'cursor' && e.target.closest && e.target.closest('#pPreco')) {
+    const h = acertar(x, y);
+    paneP.classList.toggle('sobre-desenho', !!h);
+    paneP.classList.toggle('sobre-ponta', !!h && h.alvo !== 'todo');
+  }
+});
+
+window.addEventListener('pointerup', e => {
+  if (criando) {
+    const { x, y } = pos(e);
+    if (Math.hypot(x - criando.inicio.x, y - criando.inicio.y) > 6) finalizarCriacao(ponto(x, y));
+    // se não arrastou, espera o segundo clique (modo clique-clique)
+  }
+  if (arrasto) { if (arrasto.mexeu) salvarDesenhos(); arrasto = null; }
+  setTimeout(() => { segurando = false; }, 0);
+});
+
+function finalizarCriacao(pt) {
+  if (!criando || !pt) return;
+  if (criando.tipo === 'regua') { medida = { a: criando.a, b: pt }; criando = null; setFerramenta(); return; }
+  const d = { tipo: criando.tipo, t1: criando.t1, o1: criando.o1, p1: criando.p1, t2: pt.t, o2: pt.o, p2: pt.p };
+  criando = null;
+  if (d.t1 === d.t2 && d.o1 === d.o2 && d.p1 === d.p2) { setFerramenta(); return; }
+  addDesenho(d); setFerramenta();
+}
+
+// duplo clique num texto: editar
+paneP.addEventListener('dblclick', e => {
+  const { x, y } = pos(e); const h = acertar(x, y);
+  if (h && h.d.tipo === 'texto') { bloquear(e); editarTexto(h.d); }
+}, true);
+// botão direito num desenho: seleciona (para excluir pela barrinha)
+paneP.addEventListener('contextmenu', e => {
+  const { x, y } = pos(e); const h = acertar(x, y);
+  if (h) { e.preventDefault(); selecionar(h.d); }
+}, true);
+
+document.querySelectorAll('#esq [data-tool]').forEach(b => b.onclick = () => { selecionar(null); setFerramenta(b.dataset.tool === ferramenta ? 'cursor' : b.dataset.tool); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { setFerramenta(); fecharMenus(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); desfazer(); }
+  const digitando = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+  if (e.key === 'Escape') { setFerramenta(); fecharMenus(); selecionar(null); medida = null; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selecionado && !digitando) { e.preventDefault(); excluirSelecionado(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !digitando) { e.preventDefault(); e.shiftKey ? refazerUm() : desfazer(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !digitando) { e.preventDefault(); refazerUm(); }
 });
-function desfazer() { if (desenhos.length) { refazer.push(desenhos.pop()); ls.set(chaveDes(), desenhos); renderDesenhos(); } }
 $('#btnDesfaz').onclick = desfazer;
-$('#btnRefaz').onclick = () => { if (refazer.length) { desenhos.push(refazer.pop()); ls.set(chaveDes(), desenhos); renderDesenhos(); } };
-$('#btnLixo').onclick = () => { if (desenhos.length && confirm(`Apagar todos os desenhos de ${est.ticker}?`)) { refazer = [...desenhos].reverse(); desenhos = []; salvarDesenhos(); } };
+$('#btnRefaz').onclick = refazerUm;
+$('#btnLixo').onclick = () => { if (desenhos.length && confirm(`Apagar todos os desenhos de ${est.ticker}?`)) { guardarHist(); desenhos = []; selecionar(null); salvarDesenhos(); } };
 const btnIma = $('#btnIma'); btnIma.classList.toggle('ativo', est.ima);
 btnIma.onclick = () => { est.ima = !est.ima; btnIma.classList.toggle('ativo', est.ima); salvar(); };
 const btnOc = $('#btnOcultar'); btnOc.classList.toggle('ativo', est.ocultar);
-btnOc.onclick = () => { est.ocultar = !est.ocultar; btnOc.classList.toggle('ativo', est.ocultar); salvar(); renderDesenhos(); };
+btnOc.onclick = () => { est.ocultar = !est.ocultar; btnOc.classList.toggle('ativo', est.ocultar); salvar(); selecionar(null); };
 
 // ---------- carregar dados ----------
 let reqId = 0, rangePendente = null;
