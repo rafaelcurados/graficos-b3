@@ -1,0 +1,13 @@
+{
+  "name": "graficos-b3",
+  "version": "1.0.0",
+  "description": "Gráficos de ações da B3 com análise técnica (uso pessoal)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
