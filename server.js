@@ -12,6 +12,7 @@ const cache = new Map(); // chave -> { t, data }
 const TTL = 60 * 1000;
 
 const INTERVALOS = {
+  '1m': { interval: '1m', range: '5d' },
   '5m': { interval: '5m', range: '1mo' },
   '15m': { interval: '15m', range: '1mo' },
   '60m': { interval: '60m', range: '6mo' },
@@ -26,6 +27,7 @@ function normalizaTicker(t) {
   // Ações/FIIs/BDRs da B3: PETR4, VALE3, HGLG11, AAPL34 -> .SA
   if (/^[A-Z]{4}\d{1,2}F?$/.test(t)) return t + '.SA';
   if (t === 'IBOV' || t === 'IBOVESPA') return '^BVSP';
+  if (/^(BTC|ETH|SOL|XRP|ADA|DOGE|BNB|LTC)(USD|BRL)$/.test(t)) return t.slice(0, -3) + '-' + t.slice(-3);
   return t;
 }
 
@@ -79,6 +81,7 @@ async function cotacoes(ticker, tf) {
     simbolo,
     nome: res.meta.longName || res.meta.shortName || simbolo,
     moeda: res.meta.currency,
+    bolsa: res.meta.fullExchangeName || res.meta.exchangeName || '',
     preco: res.meta.regularMarketPrice,
     anterior: res.meta.chartPreviousClose,
     intraday,
@@ -106,10 +109,28 @@ async function resumo(lista) {
       const closes = (j.chart.result[0].indicators.quote[0].close || []).filter(v => v != null);
       const ant = closes.length > 1 ? closes[closes.length - 2] : m.chartPreviousClose;
       const preco = m.regularMarketPrice;
-      return { ticker: t, preco, variacao: ant ? (preco / ant - 1) * 100 : null };
+      return { ticker: t, preco, ant, var: ant ? preco - ant : null, variacao: ant ? (preco / ant - 1) * 100 : null, nome: m.shortName || m.longName || '' };
     } catch { return { ticker: t, preco: null, variacao: null }; }
   }));
   return out;
+}
+
+async function detalhe(ticker) {
+  const simbolo = normalizaTicker(ticker);
+  const j = await yahoo(`https://{host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(simbolo)}?interval=1d&range=3mo`);
+  const r = j.chart.result[0], m = r.meta, q = r.indicators.quote[0];
+  const closes = (q.close || []).filter(v => v != null);
+  const vols = (q.volume || []).filter(v => v != null);
+  const ult30 = vols.slice(-30);
+  const ant = closes.length > 1 ? closes[closes.length - 2] : m.chartPreviousClose;
+  return {
+    ticker, simbolo, nome: m.longName || m.shortName || simbolo, bolsa: m.fullExchangeName || m.exchangeName || '',
+    moeda: m.currency, preco: m.regularMarketPrice, ant,
+    var: ant ? m.regularMarketPrice - ant : null, variacao: ant ? (m.regularMarketPrice / ant - 1) * 100 : null,
+    hora: m.regularMarketTime, volume: m.regularMarketVolume || vols[vols.length - 1] || 0,
+    volMedio: ult30.length ? ult30.reduce((a, b) => a + b, 0) / ult30.length : 0,
+    max52: m.fiftyTwoWeekHigh, min52: m.fiftyTwoWeekLow, maxDia: m.regularMarketDayHigh, minDia: m.regularMarketDayLow,
+  };
 }
 
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -125,6 +146,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/saude') return json(res, 200, { ok: true });
     if (u.pathname === '/api/cotacoes') return json(res, 200, await cotacoes(u.searchParams.get('ticker'), u.searchParams.get('tf')));
     if (u.pathname === '/api/resumo') return json(res, 200, await resumo(u.searchParams.get('tickers')));
+    if (u.pathname === '/api/detalhe') return json(res, 200, await detalhe(u.searchParams.get('ticker')));
     if (u.pathname === '/api/busca') return json(res, 200, await busca(u.searchParams.get('q')));
     let arq = u.pathname === '/' ? '/index.html' : u.pathname;
     const full = path.normalize(path.join(PUBLIC, arq));
