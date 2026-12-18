@@ -19,7 +19,7 @@ const INTERVALOS = {
   '1d': { interval: '1d', range: '5y' },
   '1wk': { interval: '1wk', range: '10y' },
   '1mo': { interval: '1mo', range: 'max' },
-  '3mo': { interval: '3mo', range: 'max' },
+  '3mo': { interval: '1mo', range: 'max', trimestral: true },
 };
 
 function normalizaTicker(t) {
@@ -78,6 +78,18 @@ async function cotacoes(ticker, tf) {
   for (const c of candles) {
     if (uniq.length && uniq[uniq.length - 1].time >= c.time) uniq[uniq.length - 1] = c; else uniq.push(c);
   }
+  // trimestral: junta os candles mensais em trimestres (jan-mar, abr-jun, jul-set, out-dez)
+  let saida = uniq;
+  if (cfg.trimestral) {
+    const tri = [];
+    for (const c of uniq) {
+      const d = new Date(c.time * 1000), chave = d.getUTCFullYear() * 10 + Math.floor(d.getUTCMonth() / 3);
+      const ult = tri[tri.length - 1];
+      if (ult && ult._k === chave) { ult.high = Math.max(ult.high, c.high); ult.low = Math.min(ult.low, c.low); ult.close = c.close; ult.volume += c.volume; }
+      else tri.push({ _k: chave, time: Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1) / 1000 + 13 * 3600 + offset, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
+    }
+    saida = tri.map(({ _k, ...c }) => c);
+  }
   return {
     simbolo,
     nome: res.meta.longName || res.meta.shortName || simbolo,
@@ -86,7 +98,7 @@ async function cotacoes(ticker, tf) {
     preco: res.meta.regularMarketPrice,
     anterior: res.meta.chartPreviousClose,
     intraday,
-    candles: uniq,
+    candles: saida,
   };
 }
 
