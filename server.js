@@ -81,11 +81,12 @@ async function cotacoes(ticker, tf) {
   // trimestral: junta os candles mensais em trimestres (jan-mar, abr-jun, jul-set, out-dez)
   let saida = uniq;
   if (cfg.trimestral) {
-    const tri = [];
+    const tri = []; let mesAnt = null;
     for (const c of uniq) {
       const d = new Date(c.time * 1000), chave = d.getUTCFullYear() * 10 + Math.floor(d.getUTCMonth() / 3);
+      const mes = d.getUTCFullYear() * 100 + d.getUTCMonth(), repetido = mes === mesAnt; mesAnt = mes; // o Yahoo às vezes repete o mês atual
       const ult = tri[tri.length - 1];
-      if (ult && ult._k === chave) { ult.high = Math.max(ult.high, c.high); ult.low = Math.min(ult.low, c.low); ult.close = c.close; ult.volume += c.volume; }
+      if (ult && ult._k === chave) { ult.high = Math.max(ult.high, c.high); ult.low = Math.min(ult.low, c.low); ult.close = c.close; if (!repetido) ult.volume += c.volume; }
       else tri.push({ _k: chave, time: Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1) / 1000 + 13 * 3600 + offset, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
     }
     saida = tri.map(({ _k, ...c }) => c);
