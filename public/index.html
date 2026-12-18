@@ -38,7 +38,7 @@
   .menu .mi { display:flex; align-items:center; gap:10px; padding:7px 14px; cursor:pointer; white-space:nowrap; }
   .menu .mi:hover { background:var(--hover); } .menu .mi.on { color:var(--azul); font-weight:600; }
   .menu h4 { margin:6px 14px 4px; font-size:11px; color:var(--sub); text-transform:uppercase; letter-spacing:.5px; font-weight:600; }
-  #menuInd { width:330px; }
+  #menuInd { width:390px; }
   #menuInd .mi { cursor:default; }
   #menuInd label { display:flex; align-items:center; gap:8px; flex:1; cursor:pointer; }
   #menuInd input[type=number] { width:56px; padding:3px 5px; border:1px solid var(--borda); border-radius:4px; font:inherit; }
@@ -68,6 +68,9 @@
   #barraDes { position:absolute; z-index:8; display:none; align-items:center; gap:4px; background:#fff; border:1px solid var(--borda); border-radius:6px; box-shadow:0 4px 16px #0002; padding:4px 6px; }
   #barraDes button { width:28px; height:28px; display:flex; align-items:center; justify-content:center; }
   #barraDes button:hover { background:var(--hover); }
+  #barraDes .esp-b i { display:block; width:16px; background:#131722; border-radius:1px; }
+  #barraDes .esp-b.on { background:#e3effd; }
+  #barraDes .sep-b { width:1px; height:20px; background:var(--borda); margin:0 2px; }
   #barraDes .cor-b { width:16px; height:16px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #0003; padding:0; }
   #pPreco.sobre-desenho, #pPreco.sobre-desenho * { cursor:move !important; }
   #pPreco.sobre-ponta, #pPreco.sobre-ponta * { cursor:pointer !important; }
@@ -343,7 +346,7 @@ function desenharIndicadores() {
   est.medias.forEach((m, i) => {
     const v = m.tipo === 'MME' ? ema(C, m.n) : sma(C, m.n);
     calc.medias[i] = v;
-    sMed[i].applyOptions({ color: m.cor });
+    sMed[i].applyOptions({ color: m.cor, lineWidth: m.esp || 1 });
     sMed[i].setData(m.on ? serie(v) : []);
   });
   const m20 = sma(C, 20), dp = desvio(C, 20, m20);
@@ -365,7 +368,7 @@ function desenharIndicadores() {
 }
 
 // ---------- legenda ----------
-const nomeTf = { '1m': '1', '5m': '5', '15m': '15', '60m': '1h', '1d': '1D', '1wk': '1S', '1mo': '1M' };
+const nomeTf = { '1m': '1', '5m': '5', '15m': '15', '60m': '1h', '1d': '1D', '1wk': '1S', '1mo': '1M', '3mo': '3M' };
 const v = (arr, i) => arr && arr[i] != null ? arr[i] : null;
 function legenda(t) {
   if (!dados || !dados.candles.length) return;
@@ -450,18 +453,19 @@ function geo(d) { // coordenadas em pixels de um desenho
 function desenharUm(d, W) {
   const sel = d === selecionado || d === criando;
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, camada.clientHeight); ctx.clip();
-  ctx.strokeStyle = d.cor || COR_DES; ctx.lineWidth = sel ? 2.5 : 2; ctx.setLineDash([]);
+  const esp = d.esp || (d.tipo === 'tendencia' ? 2 : d.tipo === 'fibo' ? 1 : 1.5);
+  ctx.strokeStyle = d.cor || COR_DES; ctx.lineWidth = esp + (sel ? 0.5 : 0); ctx.setLineDash([]);
   const g = geo(d);
   if (d.tipo === 'horizontal') {
     if (g.y1 == null) return ctx.restore();
-    ctx.lineWidth = sel ? 2 : 1.5; ctx.beginPath(); ctx.moveTo(0, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
     ctx.restore(); rotuloEixo(g.y1, fmtP(d.p), d.cor || COR_DES);
     if (sel) alca(W / 2, g.y1);
     return;
   }
   if (d.tipo === 'raio') {
     if (g.x1 == null || g.y1 == null) return ctx.restore();
-    ctx.lineWidth = sel ? 2 : 1.5; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(W, g.y1); ctx.stroke();
     ctx.restore(); rotuloEixo(g.y1, fmtP(d.p1), d.cor || COR_DES);
     if (sel) alca(g.x1, g.y1);
     return;
@@ -479,7 +483,7 @@ function desenharUm(d, W) {
     FIBO.forEach((f, k) => {
       const p = d.p2 + (d.p1 - d.p2) * f, y = py(p); if (y == null) return;
       if (k > 0) { const yp = py(d.p2 + (d.p1 - d.p2) * FIBO[k - 1]); ctx.fillStyle = COR_FIBO[k] + '14'; ctx.fillRect(xa, Math.min(y, yp), xb - xa, Math.abs(y - yp)); }
-      ctx.strokeStyle = COR_FIBO[k]; ctx.lineWidth = sel ? 1.5 : 1; ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
+      ctx.strokeStyle = COR_FIBO[k]; ctx.lineWidth = esp + (sel ? 0.5 : 0); ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
       ctx.fillStyle = COR_FIBO[k]; ctx.fillText(`${String(f).replace('.', ',')} (${fmtP(p)})`, xa + 4, y - 2);
     });
     ctx.strokeStyle = '#787b86'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
@@ -563,6 +567,7 @@ function pintarBarra() {
   const d = selecionado;
   barra.innerHTML = (d.tipo === 'fibo' ? '' : CORES.map(c => `<button class="cor-b" data-cor="${c}" style="background:${c}" title="Cor"></button>`).join('<span style="width:2px"></span>')) +
     (d.tipo === 'texto' ? '<button data-acao="editar" title="Editar texto"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 15l1-4 8-8 3 3-8 8z"/></svg></button>' : '') +
+    (d.tipo === 'texto' ? '' : '<span class="sep-b"></span>' + [1, 2, 3, 4].map(n => `<button class="esp-b ${(d.esp || (d.tipo === 'tendencia' ? 2 : d.tipo === 'fibo' ? 1 : 1.5)) === n ? 'on' : ''}" data-esp="${n}" title="Espessura ${n}px"><i style="height:${n}px"></i></button>`).join('') + '<span class="sep-b"></span>') +
     '<button data-acao="excluir" title="Excluir (Delete)"><svg width="18" height="18" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 6h14M9 6V4h4v2M6 6l1 13h8l1-13M9.5 9.5v6M12.5 9.5v6"/></svg></button>';
   barra.style.display = 'flex';
 }
@@ -580,6 +585,7 @@ barra.addEventListener('pointerdown', e => e.stopPropagation());
 barra.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !selecionado) return;
   if (b.dataset.cor) { guardarHist(); selecionado.cor = b.dataset.cor; salvarDesenhos(); }
+  if (b.dataset.esp) { guardarHist(); selecionado.esp = +b.dataset.esp; salvarDesenhos(); pintarBarra(); }
   if (b.dataset.acao === 'excluir') excluirSelecionado();
   if (b.dataset.acao === 'editar') editarTexto(selecionado);
 });
@@ -773,7 +779,7 @@ async function carregar(ticker, opts = {}) {
     desenharIndicadores(); carregarDesenhos();
     if (rangePendente) { aplicarRange(rangePendente); rangePendente = null; }
     else if (!opts.manterZoom) {
-      const n = j.candles.length, mostrar = { '1m': 240, '5m': 160, '15m': 160, '60m': 160, '1d': 250, '1wk': 260, '1mo': 160 }[est.tf] || 200;
+      const n = j.candles.length, mostrar = { '1m': 240, '5m': 160, '15m': 160, '60m': 160, '1d': 250, '1wk': 260, '1mo': 160, '3mo': 120 }[est.tf] || 200;
       gP.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - mostrar), to: n + 8 });
     }
     $('#aviso').style.display = 'none';
@@ -827,8 +833,8 @@ function abrirMenu(menu, botao) {
 }
 document.addEventListener('mousedown', e => { if (!e.target.closest('.menu') && !e.target.closest('#topo button')) fecharMenus(); });
 
-const TFS = [['1m', '1 minuto'], ['5m', '5 minutos'], ['15m', '15 minutos'], ['60m', '1 hora'], ['1d', '1 dia'], ['1wk', '1 semana'], ['1mo', '1 mês']];
-const ROT_TF = { '1m': '1m', '5m': '5m', '15m': '15m', '60m': '1h', '1d': 'D', '1wk': 'S', '1mo': 'M' };
+const TFS = [['1m', '1 minuto'], ['5m', '5 minutos'], ['15m', '15 minutos'], ['60m', '1 hora'], ['1d', '1 dia'], ['1wk', '1 semana'], ['1mo', '1 mês'], ['3mo', '3 meses']];
+const ROT_TF = { '1m': '1m', '5m': '5m', '15m': '15m', '60m': '1h', '1d': 'D', '1wk': 'S', '1mo': 'M', '3mo': '3M' };
 function pintarMenuTf() {
   $('#tfAtual').textContent = ROT_TF[est.tf];
   $('#menuTf').innerHTML = '<h4>Intervalo</h4>' + TFS.map(([k, n]) => `<div class="mi ${k === est.tf ? 'on' : ''}" data-tf="${k}">${n}</div>`).join('');
@@ -857,7 +863,8 @@ function pintarMenuInd() {
   $('#menuInd').innerHTML = '<h4>Médias móveis</h4>' + est.medias.map((m, i) => `
     <div class="mi"><label>${chk(m.on, `data-m="${i}"`)}<span class="cor" style="background:${m.cor}"></span>
       <select data-mt="${i}"><option ${m.tipo === 'MMS' ? 'selected' : ''} value="MMS">Simples (MMS)</option><option ${m.tipo === 'MME' ? 'selected' : ''} value="MME">Exponencial (MME)</option></select></label>
-      <input type="number" min="2" max="500" value="${m.n}" data-mn="${i}"></div>`).join('') +
+      <input type="number" min="2" max="500" value="${m.n}" data-mn="${i}">
+      <select data-me="${i}" title="Espessura da linha">${[1, 2, 3, 4].map(n => `<option value="${n}" ${(m.esp || 1) === n ? 'selected' : ''}>${n}px</option>`).join('')}</select></div>`).join('') +
     '<h4>No gráfico de preço</h4>' +
     `<div class="mi"><label>${chk(est.inds.bb, 'data-i="bb"')}Bandas de Bollinger (20, 2)</label></div>` +
     `<div class="mi"><label>${chk(est.inds.vol, 'data-i="vol"')}Volume</label></div>` +
@@ -872,6 +879,7 @@ $('#menuInd').addEventListener('change', e => {
   if (t.dataset.m != null) est.medias[+t.dataset.m].on = t.checked;
   if (t.dataset.mt != null) { est.medias[+t.dataset.mt].tipo = t.value; est.medias[+t.dataset.mt].on = true; }
   if (t.dataset.mn != null) { const n = Math.max(2, Math.min(500, parseInt(t.value) || 9)); est.medias[+t.dataset.mn].n = n; est.medias[+t.dataset.mn].on = true; }
+  if (t.dataset.me != null) est.medias[+t.dataset.me].esp = +t.value;
   if (t.dataset.i != null) est.inds[t.dataset.i] = t.checked;
   salvar(); pintarMenuInd(); desenharIndicadores();
 });

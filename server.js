@@ -19,6 +19,7 @@ const INTERVALOS = {
   '1d': { interval: '1d', range: '5y' },
   '1wk': { interval: '1wk', range: '10y' },
   '1mo': { interval: '1mo', range: 'max' },
+  '3mo': { interval: '3mo', range: 'max' },
 };
 
 function normalizaTicker(t) {
